@@ -8,6 +8,10 @@ services:
       - .env
     volumes:
       - ./data:/mnt/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
 
   postgres:
     image: postgres:16.1-bookworm

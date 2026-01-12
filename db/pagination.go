@@ -58,6 +58,11 @@ type Query struct {
 	Municipio        []uint32 // IBGE or SIAFI
 	NaturezaJuridica []uint32
 	UF               []string
+	SituacaoCadastral []uint32
+	Porte            []uint32
+	MatrizFilial     []uint32
+	Simples          *bool
+	MEI              *bool
 	Cursor           *string
 	Limit            uint32
 }
@@ -68,7 +73,12 @@ func (q *Query) empty() bool {
 		len(q.CNPF) == 0 &&
 		len(q.Municipio) == 0 &&
 		len(q.NaturezaJuridica) == 0 &&
-		len(q.UF) == 0
+		len(q.UF) == 0 &&
+		len(q.SituacaoCadastral) == 0 &&
+		len(q.Porte) == 0 &&
+		len(q.MatrizFilial) == 0 &&
+		q.Simples == nil &&
+		q.MEI == nil
 }
 
 func (q *Query) CursorAsInt() (int, error) {
@@ -90,8 +100,19 @@ func NewQuery(v url.Values) *Query {
 		CNAE:             parseURLParamsToUInt(v["cnae"]),
 		CNAEFiscal:       parseURLParamsToUInt(v["cnae_fiscal"]),
 		NaturezaJuridica: parseURLParamsToUInt(v["natureza_juridica"]),
+		SituacaoCadastral: parseURLParamsToUInt(v["situacao_cadastral"]),
+		Porte:            parseURLParamsToUInt(v["porte"]),
+		MatrizFilial:     parseURLParamsToUInt(v["matriz_filial"]),
 		Limit:            defaultLimit,
 		Cursor:           nil,
+	}
+	if s := v.Get("simples"); s != "" {
+		val := s == "true" || s == "1"
+		q.Simples = &val
+	}
+	if m := v.Get("mei"); m != "" {
+		val := m == "true" || m == "1"
+		q.MEI = &val
 	}
 	if q.empty() {
 		return nil

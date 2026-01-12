@@ -30,6 +30,7 @@ var cacheControl = fmt.Sprintf("max-age=%d", int(cacheMaxAge.Seconds()))
 type database interface {
 	GetCompany(string) (string, error)
 	Search(context.Context, *db.Query) (string, error)
+	Count(context.Context, *db.Query) (int64, error)
 	MetaRead(string) (string, error)
 }
 
@@ -168,6 +169,76 @@ func (app *api) healthHandler(w http.ResponseWriter, r *http.Request) {
 	registerMetric("health", r.Method, http.StatusOK, i)
 }
 
+func (app *api) pingHandler(w http.ResponseWriter, r *http.Request) {
+	i := time.Now().UnixMilli()
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	
+	if r.Method != http.MethodGet && r.Method != http.MethodOptions {
+		app.messageResponse(w, http.StatusMethodNotAllowed, "Essa URL aceita apenas os métodos GET e OPTIONS.")
+		registerMetric("ping", r.Method, http.StatusMethodNotAllowed, i)
+		return
+	}
+	
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		registerMetric("ping", r.Method, http.StatusOK, i)
+		return
+	}
+	
+	app.messageResponse(w, http.StatusOK, "pong")
+	registerMetric("ping", r.Method, http.StatusOK, i)
+}
+
+func (app *api) countHandler(w http.ResponseWriter, r *http.Request) {
+	i := time.Now().UnixMilli()
+	w.Header().Set("Cache-Control", cacheControl)
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, Content-Length, Accept-Encoding")
+
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		registerMetric("count", r.Method, http.StatusOK, i)
+		return
+	}
+	if r.Method != http.MethodGet {
+		app.messageResponse(w, http.StatusMethodNotAllowed, "Essa URL aceita apenas o método GET.")
+		registerMetric("count", r.Method, http.StatusMethodNotAllowed, i)
+		return
+	}
+
+	q := db.NewQuery(r.URL.Query())
+	if q == nil {
+		app.messageResponse(w, http.StatusBadRequest, "Parâmetros de busca inválidos.")
+		registerMetric("count", r.Method, http.StatusBadRequest, i)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	count, err := app.db.Count(ctx, q)
+	if errors.Is(err, context.DeadlineExceeded) {
+		app.messageResponse(w, http.StatusRequestTimeout, "Tempo de requisição esgotou (Timeout)")
+		registerMetric("count", r.Method, http.StatusRequestTimeout, i)
+		return
+	}
+	if err != nil {
+		slog.Error("count error", "error", err, "query", q)
+		app.messageResponse(w, http.StatusInternalServerError, "Erro ao contar registros.")
+		registerMetric("count", r.Method, http.StatusInternalServerError, i)
+		return
+	}
+
+	w.Header().Set("Content-type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.WriteString(w, fmt.Sprintf(`{"count":%d}`, count)); err != nil {
+		slog.Error("error responding to count request", "error", err)
+	}
+	registerMetric("count", r.Method, http.StatusOK, i)
+}
+
 func (app *api) allowedHostWrapper(h func(http.ResponseWriter, *http.Request)) func(http.ResponseWriter, *http.Request) {
 	if app.host == "" {
 		return h
@@ -194,8 +265,10 @@ func Serve(db database, p string) error {
 		handler func(http.ResponseWriter, *http.Request)
 	}{
 		{"/", app.companyHandler},
+		{"/count", app.countHandler},
 		{"/updated", app.updatedHandler},
 		{"/healthz", app.healthHandler},
+		{"/ping", app.pingHandler},
 		{"/metrics", promhttp.Handler().ServeHTTP},
 	} {
 		http.HandleFunc(r.path, app.allowedHostWrapper(r.handler))

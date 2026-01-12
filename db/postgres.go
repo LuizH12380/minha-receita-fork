@@ -243,6 +243,41 @@ func (p *PostgreSQL) searchQuery(q *Query) *sqlbuilder.SelectBuilder {
 		}
 		b.Where(b.Or(c...))
 	}
+	if len(q.SituacaoCadastral) > 0 {
+		c := make([]string, len(q.SituacaoCadastral))
+		for i, v := range q.SituacaoCadastral {
+			c[i] = fmt.Sprintf("json -> 'situacao_cadastral' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if len(q.Porte) > 0 {
+		c := make([]string, len(q.Porte))
+		for i, v := range q.Porte {
+			c[i] = fmt.Sprintf("json -> 'codigo_porte' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if len(q.MatrizFilial) > 0 {
+		c := make([]string, len(q.MatrizFilial))
+		for i, v := range q.MatrizFilial {
+			c[i] = fmt.Sprintf("json -> 'identificador_matriz_filial' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if q.Simples != nil {
+		if *q.Simples {
+			b.Where("json -> 'opcao_pelo_simples' IS NOT NULL")
+		} else {
+			b.Where("json -> 'opcao_pelo_simples' IS NULL")
+		}
+	}
+	if q.MEI != nil {
+		if *q.MEI {
+			b.Where("json -> 'opcao_pelo_mei' IS NOT NULL")
+		} else {
+			b.Where("json -> 'opcao_pelo_mei' IS NULL")
+		}
+	}
 	return b
 }
 
@@ -274,6 +309,81 @@ func (p *PostgreSQL) Search(ctx context.Context, q *Query) (string, error) {
 	}
 	return newPage(cs, cur), nil
 
+}
+
+func (p *PostgreSQL) countQuery(q *Query) *sqlbuilder.SelectBuilder {
+	b := sqlbuilder.PostgreSQL.NewSelectBuilder()
+	b.Select("COUNT(*)")
+	b.From(p.CompanyTableFullName())
+	if len(q.UF) > 0 {
+		c := make([]string, len(q.UF))
+		for i, v := range q.UF {
+			c[i] = fmt.Sprintf(`json -> 'uf' = '"%s"'::jsonb`, v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if len(q.Municipio) > 0 {
+		c := make([]string, len(q.Municipio)*2)
+		for i, v := range q.Municipio {
+			c[i] = fmt.Sprintf("json -> 'codigo_municipio' = '%d'::jsonb", v)
+			c[i+len(q.Municipio)] = fmt.Sprintf("json -> 'codigo_municipio_ibge' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if len(q.CNAEFiscal) > 0 {
+		c := make([]string, len(q.CNAEFiscal))
+		for i, v := range q.CNAEFiscal {
+			c[i] = fmt.Sprintf("json -> 'cnae_fiscal' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if len(q.CNAE) > 0 {
+		c := make([]string, len(q.CNAE)+1)
+		s := make([]string, len(q.CNAE))
+		for i, v := range q.CNAE {
+			s[i] = fmt.Sprintf("%d", v)
+			c[i] = fmt.Sprintf("json -> 'cnae_fiscal' = '%d'::jsonb", v)
+		}
+		c[len(q.CNAE)] = fmt.Sprintf(
+			"jsonb_path_query_array(json, '$.cnaes_secundarios[*].codigo') @> '[%s]'",
+			strings.Join(s, ","),
+		)
+		b.Where(b.Or(c...))
+	}
+	if len(q.SituacaoCadastral) > 0 {
+		c := make([]string, len(q.SituacaoCadastral))
+		for i, v := range q.SituacaoCadastral {
+			c[i] = fmt.Sprintf("json -> 'situacao_cadastral' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if len(q.Porte) > 0 {
+		c := make([]string, len(q.Porte))
+		for i, v := range q.Porte {
+			c[i] = fmt.Sprintf("json -> 'codigo_porte' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	if len(q.MatrizFilial) > 0 {
+		c := make([]string, len(q.MatrizFilial))
+		for i, v := range q.MatrizFilial {
+			c[i] = fmt.Sprintf("json -> 'identificador_matriz_filial' = '%d'::jsonb", v)
+		}
+		b.Where(b.Or(c...))
+	}
+	return b
+}
+
+// Count returns the total number of companies matching the query
+func (p *PostgreSQL) Count(ctx context.Context, q *Query) (int64, error) {
+	s, a := p.countQuery(q).Build()
+	slog.Debug("count query", "query", s, "args", a)
+	var count int64
+	err := p.pool.QueryRow(ctx, s, a...).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("error counting for %#v: %w", q, err)
+	}
+	return count, nil
 }
 
 // PreLoad runs before starting to load data into the database. Currently it
